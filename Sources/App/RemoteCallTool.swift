@@ -144,6 +144,20 @@ struct RemoteCallTool: View {
             }
 
             Section {
+                Button {
+                    perform("disableNotificationDimming", [:],
+                            title: "Disable Notification Dimming")
+                } label: {
+                    Label(L("Disable Notification Dimming"), systemImage: "sun.max")
+                }
+                .disabled(running || !readyForRemoteCall)
+            } header: {
+                Text(L("Lock Screen"))
+            } footer: {
+                Text(L("Stops Lock Screen notifications from darkening the wallpaper, including when it stays dark after they are gone. If the wallpaper is dark right now, swipe the Lock Screen once. Reverts after a respring."))
+            }
+
+            Section {
                 Stepper(value: $dockColumns, in: 1...50) {
                     LabeledContent(L("Dock columns"), value: "\(dockColumns)")
                 }

@@ -1244,6 +1244,8 @@
 "Date format" = "时间格式";
 "Hide Icon Labels" = "隐藏图标名称";
 "Status Bar & Icons" = "状态栏与图标";
+"Disable Notification Dimming" = "关闭锁屏通知压暗";
+"Stops Lock Screen notifications from darkening the wallpaper, including when it stays dark after they are gone. If the wallpaper is dark right now, swipe the Lock Screen once. Reverts after a respring." = "锁屏来通知时不再压暗壁纸，也不会在通知消失后仍然发暗。如果壁纸现在正暗着，在锁屏上划一下即可刷新。刷新 SpringBoard 后失效。";
 "Dock columns" = "程序坞列数";
 "Apply Dock Columns" = "应用程序坞列数";
 "Home rows" = "主屏行数";

@@ -257,6 +257,41 @@ BOOL FacetRCActionHideIconLabels(RCDuoRemoteContext *remote, NSError **error) {
     return YES;
 }
 
+// CoverSheet darkens the wallpaper behind Lock Screen notifications. The dim
+// controller asks itself -isDimVisible on every update and hides its layers
+// when the answer is NO, so answer NO with NSObject's own -isProxy IMP. This
+// also covers the layer staying dark after the notifications are gone.
+BOOL FacetRCActionDisableNotificationDimming(RCDuoRemoteContext *remote,
+                                             NSError **error) {
+    uint64_t clsNSObject = FacetRCClass(remote, "NSObject");
+    uint64_t clsDim =
+        FacetRCClass(remote, "CSNotificationLegibilityDimController");
+    if (!clsNSObject || !clsDim) {
+        if (error) *error = FacetRCActionError(
+            @"CSNotificationLegibilityDimController was unavailable in SpringBoard");
+        return NO;
+    }
+    uint64_t methodVisible = 0, methodNo = 0, impNo = 0, impOld = 0;
+    if (!FacetRCCall(remote, "class_getInstanceMethod",
+                     (uint64_t[]){clsDim, FacetRCSel(remote, "isDimVisible")},
+                     2, &methodVisible, error) ||
+        !FacetRCRequire(methodVisible, "isDimVisible", error))
+        return NO;
+    if (!FacetRCCall(remote, "class_getInstanceMethod",
+                     (uint64_t[]){clsNSObject, FacetRCSel(remote, "isProxy")},
+                     2, &methodNo, error) ||
+        !FacetRCRequire(methodNo, "isProxy", error))
+        return NO;
+    if (!FacetRCCall(remote, "method_getImplementation",
+                     (uint64_t[]){methodNo}, 1, &impNo, error) ||
+        !FacetRCRequire(impNo, "return-NO IMP", error))
+        return NO;
+    return FacetRCCall(remote, "method_setImplementation",
+                       (uint64_t[]){methodVisible, impNo}, 2, &impOld,
+                       error) &&
+        FacetRCRequire(impOld, "the original isDimVisible IMP", error);
+}
+
 BOOL FacetRCActionDockColumns(RCDuoRemoteContext *remote, int count,
                               NSError **error) {
     if (count < 1) count = 1;

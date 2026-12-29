@@ -10,6 +10,8 @@ BOOL FacetRCActionStatusBarTimeFormat(RCDuoRemoteContext *remote,
                                       BOOL liveSeconds,
                                       NSError **error);
 BOOL FacetRCActionHideIconLabels(RCDuoRemoteContext *remote, NSError **error);
+BOOL FacetRCActionDisableNotificationDimming(RCDuoRemoteContext *remote,
+                                             NSError **error);
 BOOL FacetRCActionDockColumns(RCDuoRemoteContext *remote, int count,
                               NSError **error);
 BOOL FacetRCActionUpsideDown(RCDuoRemoteContext *remote, NSError **error);
