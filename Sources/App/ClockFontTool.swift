@@ -1,23 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 //  ClockFontTool.swift
-//  Replace the Lock Screen clock font with a custom font. Every clock style
-//  lives in one collection (ADTTime.ttc), so this replaces the whole file:
-//  whichever style the user picks on the Lock Screen renders their font. See
-//  FacetClockFont.
+//  Replace the Lock Screen clock font with any font you import. Facet reads the
+//  device's real clock font and swaps the digit/colon outlines for the chosen
+//  font's, keeping every clock style working. Size and spacing are adjustable;
+//  a live preview shows the result. See FacetClockFont / FacetClockFontEngine.
 //
 
 import SwiftUI
+import CoreText
 
 struct ClockFontTool: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject private var krwAccess = KRWAccessManager.shared
 
-    @State private var file: ClockFontFile?
-    @State private var diag: [String] = []
+    @State private var available = false
     @State private var loaded = false
     @State private var busy = false
     @State private var showPicker = false
     @State private var feedback: ToolOperationFeedback?
+
+    // Imported font + tuning
+    @State private var fontData: Data?
+    @State private var fontName: String = ""
+    @State private var scale: Double = 1.0
+    @State private var spacing: Double = 1.0
+    @State private var previewImage: UIImage?
+
+    @AppStorage("facet.clockfont.pendingRespring") private var pendingRespring = false
 
     private static let fontTypes = SystemFontTool.fontTypes
 
@@ -25,7 +35,7 @@ struct ClockFontTool: View {
         KRWAccessGate {
             List {
                 Section {
-                    Text(L("Replaces the Lock Screen clock font with a font you pick — all clock styles live in one file, so whichever style you set on the Lock Screen will show your font. It does not change the system UI font. The original is backed up; use Restore to revert."))
+                    Text(L("Replaces the Lock Screen clock digits with a font you import, keeping every clock style working. It does not change the system UI font. The original is backed up; use Restore to revert."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
 
@@ -33,43 +43,77 @@ struct ClockFontTool: View {
                     Section { ToolFeedbackRow(feedback: feedback) }
                 }
 
-                Section {
-                    if !loaded {
-                        HStack { ProgressView(); Text(L("Scanning system fonts…")).foregroundStyle(.secondary) }
-                    } else if let file {
-                        LabeledContent(L("Clock font file"), value: (file.path as NSString).lastPathComponent)
-                            .font(.caption.monospaced())
-                        ForEach(file.faces.indices, id: \.self) { i in
-                            Text("• " + clockStyleName(file.faces[i].postScript))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text(L("Could not find the Lock Screen clock font on this device."))
-                            .foregroundStyle(.secondary)
-                        ForEach(diag, id: \.self) { line in
-                            Text(line).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                        }
-                    }
-                } header: {
-                    Text(L("Styles covered"))
-                }
-
-                if loaded, let file, file.isClockDedicated {
+                if pendingRespring {
                     Section {
                         Button {
-                            showPicker = true
+                            pendingRespring = false
+                            model.respring()          // same respring as the home page
                         } label: {
-                            Label(L("Import a font & apply"), systemImage: "square.and.arrow.down")
+                            Label(L("Refresh Lock Screen now (respring)"), systemImage: "arrow.clockwise")
                         }
                         .disabled(busy)
-                        if FacetClockFont.hasBackup() {
+                    }
+                }
+
+                if !loaded {
+                    Section { HStack { ProgressView(); Text(L("Checking…")).foregroundStyle(.secondary) } }
+                } else if !available {
+                    Section {
+                        Text(L("Could not find the Lock Screen clock font on this device."))
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    // Preview
+                    Section {
+                        ClockPreview(image: previewImage)
+                    } header: {
+                        Text(L("Preview"))
+                    }
+
+                    // Import
+                    Section {
+                        Button { showPicker = true } label: {
+                            Label(fontData == nil ? L("Import a font") : L("Choose a different font"),
+                                  systemImage: "textformat")
+                        }
+                        .disabled(busy)
+                        if !fontName.isEmpty {
+                            LabeledContent(L("Font"), value: fontName).font(.caption)
+                        }
+                    }
+
+                    // Tuning
+                    if fontData != nil {
+                        Section {
+                            VStack(alignment: .leading) {
+                                HStack { Text(L("Size")); Spacer(); Text(String(format: "%.0f%%", scale * 100)).foregroundStyle(.secondary).font(.caption.monospacedDigit()) }
+                                Slider(value: $scale, in: 0.5...1.3, step: 0.01)
+                            }
+                            VStack(alignment: .leading) {
+                                HStack { Text(L("Spacing")); Spacer(); Text(String(format: "%.0f%%", spacing * 100)).foregroundStyle(.secondary).font(.caption.monospacedDigit()) }
+                                Slider(value: $spacing, in: 0.6...1.8, step: 0.01)
+                            }
+                        } header: {
+                            Text(L("Adjust"))
+                        } footer: {
+                            Text(L("Drag to fit. If the clock looks too wide on the Lock Screen, lower Size or Spacing."))
+                        }
+
+                        Section {
+                            Button { apply() } label: {
+                                Label(L("Apply"), systemImage: "checkmark.circle")
+                            }
+                            .disabled(busy)
+                        }
+                    }
+
+                    if FacetClockFont.hasBackup() {
+                        Section {
                             Button(role: .destructive) { restore() } label: {
                                 Label(L("Restore original"), systemImage: "arrow.uturn.backward")
                             }
                             .disabled(busy)
                         }
-                    } footer: {
-                        Text(L("The font must be no larger than the original file after rebuild. After applying, set your Lock Screen clock to any style, then reboot to see it."))
                     }
                 }
             }
@@ -82,35 +126,45 @@ struct ClockFontTool: View {
             FontCopyDocumentPicker(types: Self.fontTypes) { urls in
                 showPicker = false
                 guard let url = urls.first else { return }
-                apply(url: url)
+                importFont(url)
             }
             .ignoresSafeArea()
         }
-    }
-
-    private func clockStyleName(_ ps: String) -> String {
-        if ps.contains("Slab") { return L("Slab") }
-        if ps.contains("NewYork") { return L("New York") }
-        if ps.contains("Rail") { return L("Rail") }
-        if ps.contains("Rounded") { return L("Rounded") }
-        if ps.contains("Soft") { return L("Soft") }
-        if ps.contains("Stencil") { return L("Stencil") }
-        return ps
+        .onChange(of: scale) { _ in refreshPreview() }
+        .onChange(of: spacing) { _ in refreshPreview() }
     }
 
     private func load() async {
         guard !loaded else { return }
-        let (f, d) = await Task.detached(priority: .userInitiated) { () -> (ClockFontFile?, [String]) in
-            let found = FacetClockFont.locate()
-            return (found, found == nil ? FacetClockFont.diagnose() : [])
-        }.value
-        file = f
-        diag = d
+        let found = await Task.detached(priority: .userInitiated) { FacetClockFont.locate() }.value
+        available = (found != nil)
         loaded = true
     }
 
-    private func apply(url: URL) {
-        guard !busy else { return }
+    private func importFont(_ url: URL) {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            feedback = ToolOperationFeedback(kind: .error, title: L("Could not read the font"))
+            return
+        }
+        fontData = data
+        fontName = url.deletingPathExtension().lastPathComponent
+        feedback = nil
+        refreshPreview()
+    }
+
+    private func refreshPreview() {
+        guard let data = fontData else { previewImage = nil; return }
+        let sc = scale, sp = spacing
+        Task { @MainActor in
+            let img = await Task.detached(priority: .userInitiated) {
+                ClockPreview.render(fontData: data, scale: sc, spacing: sp)
+            }.value
+            previewImage = img
+        }
+    }
+
+    private func apply() {
+        guard !busy, let data = fontData else { return }
         guard krwAccess.isActive else {
             krwAccess.activate()
             feedback = ToolOperationFeedback(
@@ -120,19 +174,18 @@ struct ClockFontTool: View {
             return
         }
         busy = true; feedback = nil
+        let sc = scale, sp = spacing
         Task { @MainActor in
-            let result = await Task.detached(priority: .userInitiated) { () -> FacetClockFont.ApplyResult in
-                guard let data = try? Data(contentsOf: url) else {
-                    return FacetClockFont.ApplyResult(ok: false, message: "could not read the chosen font")
-                }
-                return FacetClockFont.apply(fontData: data)
+            let result = await Task.detached(priority: .userInitiated) {
+                FacetClockFont.apply(fontData: data, scale: sc, spacing: sp)
             }.value
             busy = false
             if result.ok {
+                pendingRespring = true
                 feedback = ToolOperationFeedback(
                     kind: .success,
                     title: L("Clock font applied"),
-                    detail: L("Set your Lock Screen clock to any style, then reboot to see it."))
+                    detail: L("Tap Refresh Lock Screen to see it. If the clock does not update, reboot."))
             } else {
                 feedback = ToolOperationFeedback(
                     kind: .error,
@@ -148,10 +201,55 @@ struct ClockFontTool: View {
         Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) { FacetClockFont.restore() }.value
             busy = false
+            if result.ok { pendingRespring = true }
             feedback = ToolOperationFeedback(
                 kind: result.ok ? .success : .error,
                 title: result.ok ? L("Clock font restored") : L("Could not restore clock font"),
                 technicalDetails: result.ok ? nil : result.message)
+        }
+    }
+}
+
+/// Lock-screen-style time preview rendered from the imported font.
+private struct ClockPreview: View {
+    let image: UIImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.10)],
+                                     startPoint: .top, endPoint: .bottom))
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().padding(12)
+            } else {
+                Text(L("Import a font to preview")).foregroundStyle(.secondary).font(.footnote)
+            }
+        }
+        .frame(height: 120)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+
+    /// Renders "HH:mm" with the imported font. Size scales with `scale`; `spacing`
+    /// adds tracking — a close proxy of the on-clock result.
+    static func render(fontData: Data, scale: Double, spacing: Double) -> UIImage? {
+        guard let descs = CTFontManagerCreateFontDescriptorsFromData(fontData as CFData) as? [CTFontDescriptor],
+              let d0 = descs.first else { return nil }
+        let base: CGFloat = 92
+        let font = CTFontCreateWithFontDescriptor(d0, base * CGFloat(scale), nil)
+        let fmt = DateFormatter(); fmt.dateFormat = "HH:mm"
+        let text = fmt.string(from: Date())
+        let kern = (spacing - 1.0) * 16
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: UIColor.white,
+            .kern: kern,
+        ]
+        let ns = NSAttributedString(string: text, attributes: attrs)
+        let ts = ns.size()
+        let size = CGSize(width: max(ts.width + 40, 240), height: max(ts.height + 24, 120))
+        let r = UIGraphicsImageRenderer(size: size)
+        return r.image { _ in
+            ns.draw(at: CGPoint(x: (size.width - ts.width) / 2, y: (size.height - ts.height) / 2))
         }
     }
 }

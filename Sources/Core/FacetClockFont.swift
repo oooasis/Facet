@@ -177,33 +177,40 @@ enum FacetClockFont {
 
     struct ApplyResult { let ok: Bool; let message: String }
 
-    static func apply(fontData: Data) -> ApplyResult {
+    /// Generate a clock collection from the user's font and write it. The engine
+    /// swaps the digit/colon outlines of the device's REAL clock font with the
+    /// chosen font's (keeping every face name + variable axes), so the Lock
+    /// Screen renders the chosen font at whatever style is selected.
+    ///   scale:   outline size vs the device's own digit height (1.0 = match)
+    ///   spacing: advance width between characters (1.0 = device tabular width)
+    static func apply(fontData: Data, scale: Double, spacing: Double) -> ApplyResult {
         guard let file = locate() else {
             return ApplyResult(ok: false, message: "could not find the Lock Screen clock font on this device")
         }
-        guard file.isClockDedicated else {
-            return ApplyResult(ok: false, message: "the clock font file holds non-clock faces; not supported")
+        // Always generate from the pristine ORIGINAL (the first-run backup), so
+        // re-applying a different font never compounds edits.
+        let backup = backupURL()
+        let originalData: Data
+        if FileManager.default.fileExists(atPath: backup.path),
+           let d = try? Data(contentsOf: backup), !d.isEmpty {
+            originalData = d
+        } else if let disk = (try? Data(contentsOf: URL(fileURLWithPath: file.path))) ?? ToolBackendRegistry.shared.readFile(at: file.path),
+                  !disk.isEmpty {
+            originalData = disk
+            try? disk.write(to: backup)          // snapshot the real original once
+        } else {
+            return ApplyResult(ok: false, message: "could not read the device clock font")
         }
-        guard let ttc = buildCollection(from: fontData, faces: file.faces) else {
-            return ApplyResult(ok: false, message: "could not rebuild the clock font collection")
-        }
-        // Self-check with CoreText on the exact bytes we are about to write: the
-        // clock faces must resolve and map digits, or the Lock Screen would show
-        // .notdef boxes. Abort (and report) rather than write a broken font.
-        if let why = validationFailure(ttc, faces: file.faces) {
-            return ApplyResult(ok: false, message: "rebuilt font failed self-check: \(why)")
+        var err: NSError?
+        guard let ttc = FacetClockFontGenerate(originalData, fontData, scale, spacing, &err), !ttc.isEmpty else {
+            return ApplyResult(ok: false, message: err?.localizedDescription ?? "could not build the clock font")
         }
         guard Int64(ttc.count) <= file.fileSize else {
             return ApplyResult(ok: false, message:
-                "the rebuilt font (\(ttc.count) B) is larger than the original (\(file.fileSize) B); system font files cannot grow — pick a lighter/simpler font")
-        }
-        let backup = backupURL()
-        if !FileManager.default.fileExists(atPath: backup.path),
-           let orig = (try? Data(contentsOf: URL(fileURLWithPath: file.path))) ?? ToolBackendRegistry.shared.readFile(at: file.path) {
-            try? orig.write(to: backup)
+                "the generated font (\(ttc.count) B) is larger than the original (\(file.fileSize) B)")
         }
         let r = ToolBackendRegistry.shared.stageOrWrite(data: ttc, targetPath: file.path, label: "clockfont")
-        return r.ok ? ApplyResult(ok: true, message: "replaced \((file.path as NSString).lastPathComponent)")
+        return r.ok ? ApplyResult(ok: true, message: "applied")
                     : ApplyResult(ok: false, message: r.message)
     }
 
