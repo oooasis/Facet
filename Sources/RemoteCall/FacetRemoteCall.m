@@ -111,6 +111,10 @@ FOUNDATION_EXPORT BOOL FacetRemoteCallExecute(NSString *action,
                     return FacetRCActionDisableNotificationDimming(
                         remote, operationError);
                 }
+                if ([action isEqualToString:@"dimOnlyWithNotifications"]) {
+                    return FacetRCActionDimOnlyWithNotifications(
+                        remote, operationError);
+                }
                 if ([action isEqualToString:@"dockColumns"]) {
                     return FacetRCActionDockColumns(
                         remote, [params[@"count"] intValue], operationError);
